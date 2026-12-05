@@ -21,6 +21,11 @@
 	</supports>
 	<content_rating type="oars-1.1"/>
 	<releases>
+		<release version="2.0.14" date="2026-12-04">
+			<description>
+				<p>When Studio restarts itself, for example after turning on a Beta Feature, Salt keeps running for the new Studio, so Studio Link, the MCP tools and the Output log keep working. Before, Salt quit with the old Studio.</p>
+			</description>
+		</release>
 		<release version="2.0.13" date="2026-12-04">
 			<description>
 				<p>Studio Link now works: Salt installs the SaltLink plugin where Studio actually loads local plugins (2.0.12 put it where Studio never looked), as a model file Studio accepts.</p>

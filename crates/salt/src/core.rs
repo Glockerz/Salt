@@ -807,6 +807,8 @@ impl Core {
 		// A login callback hands off to the running Studio and exits; it
 		// must not replace that Studio as the one Salt stops on a signal.
 		let auth = args.first().is_some_and(|a| a.starts_with("roblox-studio-auth:"));
+		// Studios already running aren't this launch's (see relaunched).
+		let before = self.studio_mains();
 		let mut child = cmd.spawn()?;
 		if !auth {
 			self.child.store(child.id(), Ordering::SeqCst);
@@ -828,6 +830,9 @@ impl Core {
 		}
 
 		let status = child.inner.wait();
+		if !auth && status.as_ref().is_ok_and(|s| s.success()) && self.count.load(Ordering::SeqCst) == 1 {
+			self.wait_relaunched(&before);
+		}
 		if !auth {
 			self.child.store(0, Ordering::SeqCst);
 		}
@@ -885,6 +890,45 @@ impl Core {
 			// SAFETY: as above.
 			unsafe { libc::kill(pid, libc::SIGKILL) };
 		}
+	}
+
+	/// Studio restarts itself after some settings (Beta Features, for
+	/// one): the process Salt launched exits and starts a new Studio.
+	/// Salt keeps serving (Studio Link, MCP, the log watcher) until no
+	/// Studio started since this launch runs. Only for the last Studio
+	/// this Salt launched; another one's launch keeps Salt up anyway.
+	fn wait_relaunched(&self, before: &[i32]) {
+		// The new Studio usually starts before the old one exits; allow
+		// a moment in case it doesn't.
+		let grace = std::time::Instant::now() + std::time::Duration::from_secs(3);
+		let mut logged = false;
+		loop {
+			let mut rest = self.studio_mains();
+			rest.retain(|p| !before.contains(p));
+			if let Some(&pid) = rest.first() {
+				if !logged {
+					log::info!("Studio restarted itself; waiting for it pid={pid}");
+					logged = true;
+				}
+				self.child.store(pid as u32, Ordering::SeqCst);
+			} else if logged || std::time::Instant::now() > grace {
+				return;
+			}
+			std::thread::sleep(std::time::Duration::from_millis(500));
+		}
+	}
+
+	/// Studio's main processes in Salt's prefix: RobloxStudioBeta.exe
+	/// itself, not the WebView2 or crash handler processes that name it
+	/// in their arguments.
+	fn studio_mains(&self) -> Vec<i32> {
+		self.studio_processes()
+			.into_iter()
+			.filter(|pid| {
+				let cmd = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+				is_studio_main(&cmd)
+			})
+			.collect()
 	}
 
 	/// Studio's processes (and WebView2's, which name it) running in
@@ -1186,8 +1230,37 @@ const LIGHT_THEME: &[(&str, &str)] = &[
 	("WindowText", "0 0 0"),
 ];
 
+
+/// Whether a /proc cmdline is Studio's main process: its program, the
+/// first argument, is RobloxStudioBeta.exe. Wine may show a Unix path, or
+/// a Windows command line in one argument (quoted, with its arguments
+/// after the .exe).
+fn is_studio_main(cmdline: &[u8]) -> bool {
+	let first = cmdline.split(|&b| b == 0).next().unwrap_or_default();
+	let first = String::from_utf8_lossy(first).to_ascii_lowercase();
+	let Some(end) = first.find(".exe") else { return false };
+	let program = first[..end + 4].trim_start_matches('"');
+	program.rsplit(['\\', '/']).next() == Some("robloxstudiobeta.exe")
+}
+
 #[cfg(test)]
 mod tests {
+	#[test]
+	fn studio_main_process() {
+		use super::is_studio_main;
+		let unix = b"/home/u/.var/app/x/data/salt/versions/v/RobloxStudioBeta.exe\0\0";
+		let windows = b"Z:\\home\\u\\versions\\v\\RobloxStudioBeta.exe -useNewProcess\0";
+		let quoted = b"\"C:\\Roblox\\RobloxStudioBeta.exe\" --args\0";
+		let webview = b"C:\\EdgeWebView\\msedgewebview2.exe\0--webview-exe-name=RobloxStudioBeta.exe\0";
+		let crash = b"Z:\\v\\RobloxCrashHandler.exe --no-rate-limit\0";
+		assert!(is_studio_main(unix));
+		assert!(is_studio_main(windows));
+		assert!(is_studio_main(quoted));
+		assert!(!is_studio_main(webview));
+		assert!(!is_studio_main(crash));
+		assert!(!is_studio_main(b""));
+	}
+
 	#[test]
 	fn rc4_vector() {
 		// RFC 6229 style known answer: key "Key", plaintext "Plaintext".
