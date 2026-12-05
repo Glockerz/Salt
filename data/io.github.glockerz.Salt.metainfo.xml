@@ -21,6 +21,13 @@
 	</supports>
 	<content_rating type="oars-1.1"/>
 	<releases>
+		<release version="2.0.16" date="2026-12-05">
+			<description>
+				<p>Fixed Studio sometimes not opening while only Salt's settings would. After a browser login, Salt lost count of the running Studios and left Wine's processes running when Studio closed; the next launch then started inside that leftover session and could hand off to a frozen Studio. Salt now cleans up when Studio closes, and stops leftovers from an earlier session before it starts Studio, asking first if a Studio is still running there.</p>
+				<p>Fixed an occasional crash in DXVK while a place opens.</p>
+				<p>Installing from the mirror no longer leaves an extracted folder behind on each update.</p>
+			</description>
+		</release>
 		<release version="2.0.15" date="2026-12-04">
 			<description>
 				<p>New Studio Theme settings: give Studio your own colors, such as an OLED black background, with any text, accent, script editor background and syntax colors. Salt patches them into Studio's theme before it starts and can restore Roblox's exactly. The window, Properties, Output and the script editor change; Explorer, the ribbon, Toolbox and the start page keep Roblox's colors.</p>
