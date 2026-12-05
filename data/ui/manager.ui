@@ -179,6 +179,12 @@
                           </object>
                         </child>
                         <child>
+                          <object class="AdwPreferencesGroup" id="studio_theme_group">
+                            <property name="title" translatable="yes">Studio Theme</property>
+                            <property name="description" translatable="yes">Salt patches these into Studio before it starts; restart Studio to see a change</property>
+                          </object>
+                        </child>
+                        <child>
                           <object class="AdwPreferencesGroup" id="behavior_group">
                             <property name="title">Behavior</property>
                             <child>

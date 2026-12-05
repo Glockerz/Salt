@@ -122,6 +122,31 @@ impl Link {
 	}
 }
 
+/// Studio's look, applied by Salt before Studio starts. Colors are
+/// "#RRGGBB"; an empty one keeps Roblox's.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StudioTheme {
+	/// Patch the colors below into Studio's own theme.
+	pub custom: bool,
+	/// Panel background; the other surfaces are derived from it.
+	pub background: String,
+	pub text: String,
+	pub accent: String,
+	/// The script editor's background, if not the one derived from
+	/// `background`.
+	pub editor_background: String,
+	/// Script editor colors by Studio's names (see skin::SYNTAX).
+	pub syntax: BTreeMap<String, String>,
+	/// Script editor font family and size in points; empty or 0 keeps
+	/// Studio's setting.
+	pub editor_font: String,
+	pub editor_font_size: u32,
+	/// Output window and command bar font.
+	pub output_font: String,
+	pub output_font_size: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Studio {
@@ -165,6 +190,7 @@ pub struct Config {
 	/// Install new Salt releases in the background (flatpak only).
 	pub auto_update: bool,
 	pub link: Link,
+	pub studio_theme: StudioTheme,
 }
 
 impl Default for Studio {
@@ -209,6 +235,7 @@ impl Default for Config {
 			theme: "auto".into(),
 			auto_update: true,
 			link: Link::default(),
+			studio_theme: StudioTheme::default(),
 		}
 	}
 }
@@ -233,6 +260,10 @@ pub enum Error {
 	BlenderScale,
 	#[error("link.port must be 1024 or higher")]
 	LinkPort,
+	#[error("studio_theme.{0} must be a color like #1E1E1E")]
+	Color(String),
+	#[error("studio_theme.{0} must be a font name without commas, sized 1 to 96")]
+	Font(String),
 	#[error("{0}")]
 	Toml(#[from] toml::de::Error),
 	#[error("{0}")]
@@ -291,9 +322,37 @@ impl Config {
 		if self.link.port < 1024 {
 			return Err(Error::LinkPort);
 		}
+		self.studio_theme.validate()
+	}
+}
+
+impl StudioTheme {
+	pub fn validate(&self) -> Result<(), Error> {
+		let colors = [
+			("background", &self.background),
+			("text", &self.text),
+			("accent", &self.accent),
+			("editor_background", &self.editor_background),
+		];
+		let syntax = self.syntax.iter().map(|(k, v)| (k.as_str(), v));
+		for (name, v) in colors.into_iter().chain(syntax) {
+			if !v.is_empty() && crate::skin::parse_color(v).is_none() {
+				return Err(Error::Color(name.into()));
+			}
+		}
+		for (name, family, size) in [
+			("editor_font", &self.editor_font, self.editor_font_size),
+			("output_font", &self.output_font, self.output_font_size),
+		] {
+			if family.contains([',', '\n', '<', '>']) || size > 96 {
+				return Err(Error::Font(name.into()));
+			}
+		}
 		Ok(())
 	}
+}
 
+impl Config {
 	/// The configuration with defaults stripped, as TOML.
 	pub fn encode(&self) -> Result<String, Error> {
 		let def = toml::Value::try_from(Config::default())?;
@@ -606,6 +665,21 @@ mod tests {
 		assert!(!l.accepts("manual"));
 		l.enabled = true;
 		assert!(!l.accepts("bogus"));
+	}
+
+	#[test]
+	fn studio_theme_settings() {
+		let cfg = Config::parse(
+			"[studio_theme]\ncustom = true\nbackground = \"#000000\"\neditor_font = \"JetBrains Mono\"\neditor_font_size = 12\n[studio_theme.syntax]\nKeyword = \"#FF0000\"\n",
+		)
+		.unwrap();
+		assert!(cfg.studio_theme.custom);
+		assert_eq!(cfg.studio_theme.syntax["Keyword"], "#FF0000");
+		assert!(Config::parse("[studio_theme]\nbackground = \"black\"\n").is_err());
+		assert!(Config::parse("[studio_theme.syntax]\nKeyword = \"#FF00\"\n").is_err());
+		assert!(Config::parse("[studio_theme]\neditor_font = \"A,B\"\n").is_err());
+		assert!(Config::parse("[studio_theme]\noutput_font_size = 200\n").is_err());
+		assert!(!Config::default().encode().unwrap().contains("studio_theme"));
 	}
 
 	#[test]

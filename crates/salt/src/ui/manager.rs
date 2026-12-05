@@ -29,7 +29,7 @@ fn obj<T: IsA<glib::Object>>(b: &gtk::Builder, name: &str) -> T {
 }
 
 /// Applies and saves the configuration.
-fn save(core: &Core) {
+pub(super) fn save(core: &Core) {
 	if let Err(e) = core.cfg().validate() {
 		ui(move |u| u.show_error(&format!("config: {e}")));
 		return;
@@ -419,6 +419,7 @@ impl Manager {
 		switch("debug_row", cfg.debug, |c, v| c.debug = v);
 		switch("auto_update_row", cfg.auto_update, |c, v| c.auto_update = v);
 
+		super::studio_theme::bind(&core, &obj(b, "studio_theme_group"));
 		self.bind_link(&core, b);
 		self.bind_env(&core, b);
 		self.bind_fflags(&core, b);
@@ -775,6 +776,7 @@ mod tests {
 		// Panics on any error in the file.
 		let b = gtk::Builder::from_resource(&resource("ui/manager.ui"));
 		for id in [
+			"studio_theme_group",
 			"link_group",
 			"link_row",
 			"blender_sync_row",

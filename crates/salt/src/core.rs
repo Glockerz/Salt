@@ -479,6 +479,7 @@ impl Core {
 		let dir = self.version_dir().ok_or_else(|| err("no deployment"))?;
 		self.copy_overlay(&dir).map_err(|e| err(format!("overlay: {e}")))?;
 		self.apply_fflags(&cfg, &dir).map_err(|e| err(format!("fflags: {e}")))?;
+		self.apply_studio_theme(&cfg, &dir);
 		self.write_channel()?;
 		self.install_webview(&webview, &cfg)
 			.map_err(|e| err(format!("install webview: {e}")))?;
@@ -623,6 +624,20 @@ impl Core {
 		self.message(&l("Applying FFlags"));
 		rbxbin::apply_fflags(&f, dir)?;
 		Ok(())
+	}
+
+	/// Patches the custom theme into Studio and sets its fonts. Studio
+	/// still works with its own look, so a failure only costs the look.
+	fn apply_studio_theme(&self, cfg: &Config, dir: &Path) {
+		let theme = &cfg.studio_theme;
+		self.message(&l("Applying Theme"));
+		let _pulse = Pulse::new(&*self.fe);
+		if let Err(e) = crate::skin::apply_theme(theme, dir) {
+			log::error!("Studio theme: {e}");
+		}
+		if let Err(e) = crate::skin::apply_fonts(theme, &DIRS.appdata_path.join("Roblox")) {
+			log::error!("Studio fonts: {e}");
+		}
 	}
 
 	fn download_webview(&self, installed: &str, cfg: &Config) -> Result {

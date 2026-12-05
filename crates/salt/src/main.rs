@@ -14,6 +14,7 @@ mod migrate;
 mod netutil;
 mod robloxlog;
 mod selfupdate;
+mod skin;
 mod studiorpc;
 mod sysinfo;
 mod ui;

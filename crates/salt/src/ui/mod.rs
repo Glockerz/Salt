@@ -6,6 +6,7 @@
 
 mod bootstrapper;
 mod manager;
+mod studio_theme;
 
 use std::cell::RefCell;
 use std::rc::Rc;
