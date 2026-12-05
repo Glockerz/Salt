@@ -30,5 +30,16 @@ echo "SALT_INSTALL=installing $FLATPAK"
 # one otherwise); the user's data under ~/.var/app is kept.
 flatpak install --user --assumeyes --reinstall "$FLATPAK"
 
+# Flatpak keeps its own copy, so the extracted payload is no longer needed.
+# The payload refuses to extract into an existing folder, which made every
+# update leave one more folder behind. Remove this one, but only when it
+# holds nothing but the payload's two files: never anything of the user's.
+if [ "$(ls -A "$DIR" | sort | tr '\n' ' ')" = "install.sh salt.flatpak " ]; then
+    rm -f "$DIR/install.sh" "$FLATPAK" && rmdir "$DIR" \
+        && echo "SALT_INSTALL_CLEANUP=removed $DIR"
+else
+    echo "SALT_INSTALL_CLEANUP=kept $DIR (it holds other files)"
+fi
+
 echo "SALT_INSTALL_DONE=YES"
 echo "Run Salt from your application menu, or: flatpak run io.github.glockerz.Salt"

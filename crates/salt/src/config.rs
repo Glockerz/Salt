@@ -11,6 +11,8 @@ use crate::sysinfo::INFO;
 
 pub const DXVK_VERSION: &str = "3.1";
 pub const DXVK_SAREK_VERSION: &str = "Sarek-1.11.0-async";
+/// DXVK options Salt always sets for Studio, ahead of the user's own.
+pub const DXVK_CONFIG: &str = "d3d11.enableContextLock = True";
 pub const WEBVIEW_VERSION: &str = "144.0.3719.92";
 /// Used when enabling virtual desktops and the screen size is unknown.
 pub const DESKTOP_RESOLUTION: &str = "1600x900";
@@ -549,6 +551,17 @@ impl Config {
 			}
 			env.insert("DXVK_LOG_PATH".into(), "none".into());
 			env.insert("DXVK_STATE_CACHE_PATH".into(), DIRS.cache.display().to_string());
+			// Studio uses the D3D11 context from more than one thread while
+			// it swaps 3D views (opening a place), and DXVK then sometimes
+			// reads a torn pointer and crashes (d3d11.dll+0xf0ff7 in 3.1,
+			// seen in Studio's crash dumps). DXVK's own profiles force this
+			// lock for games with the same kind of race. The user's own
+			// DXVK_CONFIG goes last, so it can turn the lock off again.
+			let conf = env.entry("DXVK_CONFIG".into()).or_default();
+			*conf = match conf.as_str() {
+				"" => DXVK_CONFIG.into(),
+				user => format!("{DXVK_CONFIG}; {user}"),
+			};
 		}
 
 		pfx.env = env.into_iter().collect();
@@ -692,5 +705,17 @@ mod tests {
 		assert_eq!(d, "+relay,fixme-all,err-kerberos,err-ntlm,err-combase,warn+seh");
 		let o = &pfx.env.iter().find(|(k, _)| k == "WINEDLLOVERRIDES").unwrap().1;
 		assert_eq!(o, &format!("dxdiagn,winemenubuilder.exe,mscoree,mshtml=;{}", wine::dxvk::OVERRIDES));
+	}
+
+	#[test]
+	fn dxvk_context_lock() {
+		let conf = |cfg: &Config| cfg.prefix().env.into_iter().find(|(k, _)| k == "DXVK_CONFIG").map(|(_, v)| v);
+		let mut cfg = Config::default();
+		assert_eq!(conf(&cfg).as_deref(), Some(DXVK_CONFIG));
+		cfg.studio.env.insert("DXVK_CONFIG".into(), "d3d11.enableContextLock = False".into());
+		assert_eq!(conf(&cfg).unwrap(), format!("{DXVK_CONFIG}; d3d11.enableContextLock = False"));
+		cfg.studio.renderer = "D3D11".into();
+		cfg.studio.env.clear();
+		assert_eq!(conf(&cfg), None);
 	}
 }
