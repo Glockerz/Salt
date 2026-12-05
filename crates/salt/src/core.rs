@@ -798,6 +798,11 @@ impl Core {
 		if cfg.studio.log_source == "file" {
 			self.start_log_watcher();
 		}
+		// Studio loads plugins as it starts; a failure here only costs
+		// the Studio Link tools.
+		if let Err(e) = crate::link::plugin::sync(&cfg) {
+			log::error!("Studio Link plugin: {e}");
+		}
 
 		// A login callback hands off to the running Studio and exits; it
 		// must not replace that Studio as the one Salt stops on a signal.

@@ -419,11 +419,177 @@ impl Manager {
 		switch("debug_row", cfg.debug, |c, v| c.debug = v);
 		switch("auto_update_row", cfg.auto_update, |c, v| c.auto_update = v);
 
+		self.bind_link(&core, b);
 		self.bind_env(&core, b);
 		self.bind_fflags(&core, b);
 
 		entry("version_row", &st.forced_version, |c, v| c.studio.forced_version = v);
 		entry("channel_row", &st.channel, |c, v| c.studio.channel = v);
+	}
+
+	fn bind_link(self: &Rc<Self>, core: &Arc<Core>, b: &gtk::Builder) {
+		let link = core.cfg().link;
+		let enabled: adw::SwitchRow = obj(b, "link_row");
+		let sync: adw::ComboRow = obj(b, "blender_sync_row");
+		let mesh: adw::ComboRow = obj(b, "blender_mesh_row");
+		let scale: adw::SpinRow = obj(b, "blender_scale_row");
+		let textures: adw::SwitchRow = obj(b, "blender_textures_row");
+		let key: adw::ActionRow = obj(b, "link_key_row");
+		let addon: adw::ButtonRow = obj(b, "blender_addon_row");
+		let dependents: Vec<gtk::Widget> =
+			vec![sync.clone().upcast(), mesh.clone().upcast(), scale.clone().upcast(), textures.clone().upcast(), key.clone().upcast()];
+		let set_sensitive = {
+			let dependents = dependents.clone();
+			move |on: bool| dependents.iter().for_each(|w| w.set_sensitive(on))
+		};
+		let mesh_subtitle = |m: &adw::ComboRow| {
+			m.set_subtitle(&if m.selected() == 1 {
+				l("Saved with the place: uploaded with your Roblox account on every update, so never live")
+			} else {
+				l("Shows up instantly, but isn't saved with the place until you commit it (an upload)")
+			});
+		};
+
+		enabled.set_active(link.enabled);
+		set_sensitive(link.enabled);
+		sync.set_selected(config::BLENDER_SYNC.iter().position(|s| *s == link.blender_sync).unwrap_or(0) as u32);
+		mesh.set_selected(config::BLENDER_MESH.iter().position(|s| *s == link.blender_mesh).unwrap_or(0) as u32);
+		mesh_subtitle(&mesh);
+		scale.set_value(link.blender_scale);
+		textures.set_active(link.blender_textures);
+
+		{
+			let core = core.clone();
+			let m = Rc::downgrade(self);
+			enabled.connect_active_notify(move |r| {
+				let on = r.is_active();
+				core.cfg.write().unwrap().link.enabled = on;
+				save(&core);
+				set_sensitive(on);
+				if on {
+					crate::link::serve(core.clone());
+				}
+				if let Err(e) = crate::link::plugin::sync(&core.cfg()) {
+					log::error!("Studio Link plugin: {e}");
+				}
+				if core.count.load(std::sync::atomic::Ordering::Relaxed) > 0
+					&& let Some(m) = m.upgrade()
+				{
+					m.toast(&l("Restart Studio for the change to take effect"));
+				}
+			});
+		}
+		{
+			let core = core.clone();
+			let mesh = mesh.clone();
+			let m = Rc::downgrade(self);
+			sync.connect_selected_item_notify(move |r| {
+				let Some(s) = config::BLENDER_SYNC.get(r.selected() as usize) else { return };
+				core.cfg.write().unwrap().link.blender_sync = (*s).into();
+				save(&core);
+				// Live uploads aren't possible: say so rather than quietly
+				// treating it as "when Blender saves".
+				if *s == "live"
+					&& mesh.selected() == 1
+					&& let Some(m) = m.upgrade()
+				{
+					m.toast(&l("Uploaded assets update when Blender saves; choose Preview for live updates"));
+				}
+			});
+		}
+		{
+			let core = core.clone();
+			let sync = sync.clone();
+			let m = Rc::downgrade(self);
+			mesh.connect_selected_item_notify(move |r| {
+				let Some(s) = config::BLENDER_MESH.get(r.selected() as usize) else { return };
+				core.cfg.write().unwrap().link.blender_mesh = (*s).into();
+				save(&core);
+				mesh_subtitle(r);
+				if *s == "asset" && sync.selected() == 0 {
+					sync.set_selected(1);
+					if let Some(m) = m.upgrade() {
+						m.toast(&l("Uploaded assets can't update live, so Blender Updates is now When Blender saves"));
+					}
+				}
+			});
+		}
+		{
+			let core = core.clone();
+			scale.connect_value_notify(move |r| {
+				core.cfg.write().unwrap().link.blender_scale = r.value();
+				save(&core);
+			});
+		}
+		{
+			let core = core.clone();
+			textures.connect_active_notify(move |r| {
+				core.cfg.write().unwrap().link.blender_textures = r.is_active();
+				save(&core);
+			});
+		}
+		{
+			let m = Rc::downgrade(self);
+			obj::<gtk::Button>(b, "link_key_copy").connect_clicked(move |btn| match crate::link::token() {
+				Ok(t) => {
+					btn.clipboard().set_text(&t);
+					if let Some(m) = m.upgrade() {
+						m.toast(&l("Pairing key copied"));
+					}
+				}
+				Err(e) => {
+					let msg = format!("pairing key: {e}");
+					ui(move |u| u.show_error(&msg));
+				}
+			});
+		}
+		{
+			let core = core.clone();
+			let m = Rc::downgrade(self);
+			obj::<gtk::Button>(b, "link_key_new").connect_clicked(move |_| {
+				let r = crate::link::new_token().and_then(|t| {
+					if let Some(link) = crate::link::running() {
+						link.set_token(t);
+					}
+					crate::link::plugin::sync(&core.cfg())
+				});
+				match r {
+					Ok(()) => {
+						if let Some(m) = m.upgrade() {
+							m.toast(&l("New pairing key made; restart Studio and re-pair Blender if it was pasted there"));
+						}
+					}
+					Err(e) => {
+						let msg = format!("pairing key: {e}");
+						ui(move |u| u.show_error(&msg));
+					}
+				}
+			});
+		}
+		{
+			let m = Rc::downgrade(self);
+			addon.connect_activated(move |row| {
+				let d = gtk::FileDialog::new();
+				d.set_initial_name(Some("salt_link.py"));
+				let win = row.root().and_downcast::<gtk::Window>();
+				let m = m.clone();
+				d.save(win.as_ref(), gio::Cancellable::NONE, move |r| {
+					let Ok(f) = r else { return };
+					let Some(path) = f.path() else { return };
+					match std::fs::write(&path, crate::link::plugin::addon()) {
+						Ok(()) => {
+							if let Some(m) = m.upgrade() {
+								m.toast(&l("Saved. In Blender: Preferences → Add-ons → Install from Disk"));
+							}
+						}
+						Err(e) => {
+							let msg = format!("{}: {e}", path.display());
+							ui(move |u| u.show_error(&msg));
+						}
+					}
+				});
+			});
+		}
 	}
 
 	fn bind_env(&self, core: &Arc<Core>, b: &gtk::Builder) {
@@ -583,4 +749,43 @@ fn fflag_row(core: &Arc<Core>, parent: &adw::ExpanderRow, key: &str, val: &rbxbi
 	}
 	parent.set_expanded(true);
 	parent.add_row(&row);
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// Needs a display (GTK can't start without one):
+	/// cargo test manager_ui_builds -- --ignored
+	#[test]
+	#[ignore]
+	fn manager_ui_builds() {
+		gtk::init().unwrap();
+		adw::init().unwrap();
+		gio::resources_register_include!("salt.gresource").unwrap();
+		// Panics on any error in the file.
+		let b = gtk::Builder::from_resource(&resource("ui/manager.ui"));
+		for id in [
+			"link_group",
+			"link_row",
+			"blender_sync_row",
+			"blender_mesh_row",
+			"blender_scale_row",
+			"blender_textures_row",
+			"link_key_row",
+			"link_key_copy",
+			"link_key_new",
+			"blender_addon_row",
+		] {
+			assert!(b.object::<glib::Object>(id).is_some(), "missing {id}");
+		}
+		// The combo rows list their options in the config's order.
+		let n = |id: &str| obj::<adw::ComboRow>(&b, id).model().unwrap().n_items() as usize;
+		assert_eq!(n("blender_sync_row"), config::BLENDER_SYNC.len());
+		assert_eq!(n("blender_mesh_row"), config::BLENDER_MESH.len());
+		assert_eq!(n("renderer_row"), config::RENDERERS.len());
+		let scale: adw::SpinRow = obj(&b, "blender_scale_row");
+		scale.set_value(5000.0);
+		assert_eq!(scale.value(), 1000.0, "clamped to what the config accepts");
+	}
 }

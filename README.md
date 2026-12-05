@@ -8,8 +8,8 @@
 Salt runs **Roblox Studio on Linux**. It is a Rust rewrite of
 [Vinegar](https://github.com/vinegarhq/vinegar) by VinegarHQ, focused on speed
 and stability, with a built-in bridge for Roblox Studio's MCP server (for AI
-assistants such as Claude Code). Salt is not affiliated with or endorsed by
-VinegarHQ or Roblox.
+assistants such as Claude Code), its own Studio tools, and live mesh import
+from Blender. Salt is not affiliated with or endorsed by VinegarHQ or Roblox.
 
 ## Install
 
@@ -120,6 +120,7 @@ matching GitHub release.
 | Open the logs folder | `xdg-open ~/.var/app/io.github.glockerz.Salt/cache/salt/logs` |
 | Stop Studio and Wine | `flatpak kill io.github.glockerz.Salt` |
 | Show the version | `flatpak run io.github.glockerz.Salt --version` |
+| Studio tools from the shell | `flatpak run io.github.glockerz.Salt studio help` |
 
 ### Coming from Vinegar
 
@@ -186,6 +187,62 @@ It can be started before Studio: until Studio is running it offers no tools,
 then the Studio tools appear on their own, and they come back after Studio
 restarts. Reconnecting the MCP server while Studio is open is safe.
 
+## Studio Link: Salt's own Studio tools and Blender
+
+With **Settings → Studio Link** on (the default), Salt adds a small plugin
+(`SaltLink`) to Studio when Studio starts. AI tools and Blender then work in
+Studio through Salt, on top of what Studio's own MCP server offers. The first
+time, Studio may ask whether SaltLink may connect to `127.0.0.1`: allow it.
+
+The same `Roblox_Studio` MCP server from above lists these tools next to
+Studio's while Salt runs:
+
+| Tool | What it does |
+|---|---|
+| `salt_run` | Runs Luau and returns its result, prints and errors (with line numbers); one undo step |
+| `salt_query` | Finds instances by class, name, tag; reads chosen properties |
+| `salt_apply` | A batch of edits (set, create, delete, move, tag, attribute) as one undo step, all or nothing |
+| `salt_output` | Studio's Output, read from its log files, so it works while Studio is busy or playtesting |
+| `salt_screenshot` | Captures Studio's window, so the AI can see what changed |
+| `salt_playtest` | Starts (Play or Run) and stops playtests |
+| `salt_import_file` | Imports a Wavefront `.obj` file as a MeshPart |
+| `salt_import_from_blender` | Sends the Blender selection (or named objects) to Studio |
+| `salt_status` | Shows what is connected |
+
+They are also on the command line, e.g. `salt studio run -e 'return #workspace:GetChildren()'`,
+`salt studio output --follow --level errors`, `salt studio screenshot shot.png`
+(prefix with `flatpak run io.github.glockerz.Salt`).
+
+### Blender
+
+1. In Salt's settings, **Studio Link → Save Blender Add-on…** (or
+   `salt studio blender-addon`), then in Blender: **Edit → Preferences →
+   Add-ons → Install from Disk**. The add-on finds Salt on its own; if your
+   Blender can't read Salt's files, paste the **Pairing Key** from Salt's
+   settings into the add-on's preferences.
+2. Open Studio through Salt, with a place open. In Blender's 3D view press
+   **N** and open the **Salt** tab.
+
+How it behaves is set in Salt's settings, so Blender and Studio always agree:
+
+| Setting | Choices |
+|---|---|
+| Blender Updates | **Live** (changes appear in Studio while you edit), **When Blender saves**, **Only when asked** (the add-on's Send button or an AI tool), **Off** |
+| Blender Meshes | **Preview**: an EditableMesh, instant, but not saved with the place until you press **Upload**. **Uploaded Asset**: uploaded with your Roblox account (no API key) every time, so it is saved, but never live |
+| Studs per Blender Unit | Scale (default 1) |
+| Blender Textures | Send image textures (the Base Color image) as well as shapes and colors |
+
+Salt converts Blender's Z-up to Roblox's Y-up, applies object scale and
+mirroring, keeps the object's origin as the part's pivot, and refuses meshes
+over Roblox's limits (60,000 vertices, 20,000 triangles) with the reason.
+While you drag vertices only their positions are sent, and updates are
+coalesced, so Studio always shows the newest state rather than a backlog.
+Uploads of a mesh that hasn't changed are reused rather than repeated.
+
+The link listens on `127.0.0.1` only and needs the pairing key; the key and
+port are in `~/.var/app/io.github.glockerz.Salt/config/salt/` (`link-token`,
+and `[link]` in `config.toml`).
+
 ## What's different from Vinegar
 
 **Stability**
@@ -228,7 +285,8 @@ make bundle      # also writes salt.flatpak
 ```
 
 For development, `./sdk.sh` runs commands inside the GNOME 50 SDK, e.g.
-`./sdk.sh make test`. Native builds (`make native && sudo make install-native
+`./sdk.sh make test`. `tests/blender/run.sh` tests the Blender add-on end to
+end against a real Studio Link (it needs Blender from Flathub). Native builds (`make native && sudo make install-native
 PREFIX=/usr`) need a glibc system, as the default Wine build requires glibc.
 
 | Crate | Ported from | |
@@ -236,7 +294,7 @@ PREFIX=/usr`) need a glibc system, as the default Wine build requires glibc.
 | `crates/wine` | [sewnie/wine](https://github.com/sewnie/wine) | prefixes, registry parser/exporter, DXVK, WebView2 |
 | `crates/rbxweb` | [sewnie/rbxweb](https://github.com/sewnie/rbxweb) | Roblox web API |
 | `crates/rbxbin` | [sewnie/rbxbin](https://github.com/sewnie/rbxbin) | Studio deployments and installation |
-| `crates/salt` | [vinegarhq/vinegar](https://github.com/vinegarhq/vinegar) | the app: GTK UI, bootstrapper, MCP bridge |
+| `crates/salt` | [vinegarhq/vinegar](https://github.com/vinegarhq/vinegar) | the app: GTK UI, bootstrapper, MCP bridge, Studio Link |
 | `crates/layer` | Vinegar's Vulkan layer | fixes swapchain errors with the Vulkan renderer |
 
 ## License

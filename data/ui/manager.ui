@@ -244,6 +244,101 @@
                           </object>
                         </child>
                         <child>
+                          <object class="AdwPreferencesGroup" id="link_group">
+                            <property name="title" translatable="yes">Studio Link</property>
+                            <property name="description" translatable="yes">AI tools and Blender work in Studio through a plugin Salt adds to Studio</property>
+                            <child>
+                              <object class="AdwSwitchRow" id="link_row">
+                                <property name="subtitle" translatable="yes">Installs Salt's plugin when Studio starts; takes effect the next time Studio opens</property>
+                                <property name="title" translatable="yes">Studio Link</property>
+                              </object>
+                            </child>
+                            <child>
+                              <object class="AdwComboRow" id="blender_sync_row">
+                                <property name="model">
+                                  <object class="GtkStringList">
+                                    <items>
+                                      <item translatable="yes">Live, while you edit</item>
+                                      <item translatable="yes">When Blender saves</item>
+                                      <item translatable="yes">Only when asked</item>
+                                      <item translatable="yes">Off</item>
+                                    </items>
+                                  </object>
+                                </property>
+                                <property name="subtitle" translatable="yes">When changes in Blender reach Studio. "Only when asked" waits for the add-on's Send button or an AI tool</property>
+                                <property name="title" translatable="yes">Blender Updates</property>
+                              </object>
+                            </child>
+                            <child>
+                              <object class="AdwComboRow" id="blender_mesh_row">
+                                <property name="model">
+                                  <object class="GtkStringList">
+                                    <items>
+                                      <item translatable="yes">Preview (EditableMesh)</item>
+                                      <item translatable="yes">Uploaded Asset</item>
+                                    </items>
+                                  </object>
+                                </property>
+                                <property name="title" translatable="yes">Blender Meshes</property>
+                              </object>
+                            </child>
+                            <child>
+                              <object class="AdwSpinRow" id="blender_scale_row">
+                                <property name="adjustment">
+                                  <object class="GtkAdjustment">
+                                    <property name="lower">0.001</property>
+                                    <property name="upper">1000</property>
+                                    <property name="step-increment">0.1</property>
+                                    <property name="page-increment">1</property>
+                                    <property name="value">1</property>
+                                  </object>
+                                </property>
+                                <property name="digits">3</property>
+                                <property name="subtitle" translatable="yes">How big one Blender unit (meter) is in Studio</property>
+                                <property name="title" translatable="yes">Studs per Blender Unit</property>
+                              </object>
+                            </child>
+                            <child>
+                              <object class="AdwSwitchRow" id="blender_textures_row">
+                                <property name="subtitle" translatable="yes">Send image textures as well as shapes and colors</property>
+                                <property name="title" translatable="yes">Blender Textures</property>
+                              </object>
+                            </child>
+                            <child>
+                              <object class="AdwActionRow" id="link_key_row">
+                                <property name="subtitle" translatable="yes">The Blender add-on finds it on its own; paste it there if Blender can't read Salt's files</property>
+                                <property name="title" translatable="yes">Pairing Key</property>
+                                <child>
+                                  <object class="GtkButton" id="link_key_copy">
+                                    <property name="icon-name">edit-copy-symbolic</property>
+                                    <property name="tooltip-text" translatable="yes">Copy</property>
+                                    <property name="valign">center</property>
+                                    <style>
+                                      <class name="flat"/>
+                                    </style>
+                                  </object>
+                                </child>
+                                <child>
+                                  <object class="GtkButton" id="link_key_new">
+                                    <property name="icon-name">view-refresh-symbolic</property>
+                                    <property name="tooltip-text" translatable="yes">Make a new key (paired add-ons and the running Studio plugin stop working until Studio restarts)</property>
+                                    <property name="valign">center</property>
+                                    <style>
+                                      <class name="flat"/>
+                                    </style>
+                                  </object>
+                                </child>
+                              </object>
+                            </child>
+                            <child>
+                              <object class="AdwButtonRow" id="blender_addon_row">
+                                <property name="start-icon-name">document-save-symbolic</property>
+                                <property name="title" translatable="yes">Save Blender Add-on…</property>
+                              </object>
+                            </child>
+                          </object>
+                        </child>
+                        <child>
                           <object class="AdwPreferencesGroup">
                             <property name="separate-rows">True</property>
                             <child>

@@ -28,6 +28,7 @@ pub trait LogEvents: Send + Sync {
 /// `time,runtime,thread,flags[,level] [Channel] message`.
 pub fn handle(ev: &dyn LogEvents, line: &str) {
 	let line = line.trim_end_matches('\r');
+	crate::link::output::push_line(line);
 	if line.contains("LoginDialog Error: Embedded Web Browser fail to load") {
 		ev.browser_login_failed();
 	} else if line.contains("launching new studio instance") {

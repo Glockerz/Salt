@@ -18,13 +18,20 @@
 //! replays the handshake, proxies everything, and tells the client the
 //! tool list changed. When Studio exits it goes back to waiting, so the
 //! client never needs to reconnect.
+//!
+//! Salt's own tools (link/tools.rs, named salt_*) are offered next to
+//! Studio's whenever the Salt running Studio serves its Studio Link:
+//! they are added to Studio's tool list, and calls to them go to that
+//! Salt instead of StudioMCP.
 
+use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Write};
 use std::sync::mpsc::{Sender, channel};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use crate::link::{client::Client, tools};
 use crate::winehost::{self, Remote};
 
 const INIT_ID: &str = "salt-bridge-init";
@@ -34,6 +41,10 @@ enum Event {
 	ClientEof,
 	Child(u64, String),
 	ChildExit(u64),
+	/// A finished salt_* tool call, as a JSON-RPC line.
+	SaltReply(String),
+	/// Whether Salt's Studio Link answers.
+	SaltAvailable(bool),
 	Tick,
 }
 
@@ -49,6 +60,13 @@ struct Bridge {
 	handshaking: bool,
 	pending: Vec<String>,
 	next_check: Instant,
+	/// Salt's tools are offered.
+	salt: bool,
+	salt_checking: bool,
+	next_salt_check: Instant,
+	/// tools/list requests forwarded to StudioMCP whose answers get
+	/// Salt's tools added.
+	list_ids: HashSet<String>,
 }
 
 impl Bridge {
@@ -70,6 +88,51 @@ impl Bridge {
 			return stdin.write_all(line.as_bytes()).and_then(|_| stdin.write_all(b"\n")).and_then(|_| stdin.flush()).is_ok();
 		}
 		false
+	}
+
+	fn salt_tools(&self) -> Vec<Value> {
+		if self.salt { tools::definitions().as_array().cloned().unwrap_or_default() } else { Vec::new() }
+	}
+
+	/// Handles a salt_* tools/call on a thread; the answer comes back as
+	/// an event.
+	fn salt_call(&self, msg: &Value) {
+		let id = msg["id"].clone();
+		let name = msg["params"]["name"].as_str().unwrap_or("").to_owned();
+		let args = msg["params"]["arguments"].clone();
+		let tx = self.tx.clone();
+		std::thread::spawn(move || {
+			let result = Client::from_config().and_then(|c| c.call(&name, &args));
+			let content = tools::mcp_content(&name, result);
+			let line = json!({"jsonrpc": "2.0", "id": id, "result": content}).to_string();
+			let _ = tx.send(Event::SaltReply(line));
+		});
+	}
+
+	fn is_salt_call(msg: &Value) -> bool {
+		msg["method"] == "tools/call" && msg["params"]["name"].as_str().is_some_and(|n| n.starts_with(tools::PREFIX))
+	}
+
+	fn check_salt(&mut self) {
+		if self.salt_checking || Instant::now() < self.next_salt_check {
+			return;
+		}
+		self.salt_checking = true;
+		self.next_salt_check = Instant::now() + Duration::from_secs(3);
+		let tx = self.tx.clone();
+		std::thread::spawn(move || {
+			let up = Client::from_config().and_then(|c| c.status()).is_ok_and(|s| s["enabled"] == true);
+			let _ = tx.send(Event::SaltAvailable(up));
+		});
+	}
+
+	fn on_salt_available(&mut self, up: bool) {
+		self.salt_checking = false;
+		if up != self.salt {
+			log::info!("Salt Studio Link {}", if up { "available" } else { "gone" });
+			self.salt = up;
+			self.tools_changed();
+		}
 	}
 
 	fn tools_changed(&mut self) {
@@ -94,11 +157,13 @@ impl Bridge {
 					"protocolVersion": version,
 					"capabilities": {"tools": {"listChanged": true}},
 					"serverInfo": {"name": "Roblox Studio (Salt bridge)", "version": env!("CARGO_PKG_VERSION")},
-					"instructions": "Roblox Studio tools appear once Studio is running under Salt.",
+					"instructions": "Roblox Studio tools appear once Studio is running under Salt. Salt's own \
+						salt_* tools (run Luau, query and batch-edit instances, read Output, screenshots, \
+						playtests, mesh import from files and Blender) appear while Salt runs with Studio Link on.",
 				})
 			}
 			"ping" => json!({}),
-			"tools/list" => json!({"tools": []}),
+			"tools/list" => json!({"tools": self.salt_tools()}),
 			"resources/list" => json!({"resources": []}),
 			"prompts/list" => json!({"prompts": []}),
 			_ => {
@@ -113,15 +178,27 @@ impl Bridge {
 	}
 
 	fn on_client(&mut self, line: String) {
+		let Ok(msg) = serde_json::from_str::<Value>(&line) else {
+			// Not ours to judge; StudioMCP answers parse errors itself.
+			if self.child.is_some() && !self.handshaking {
+				self.to_child(&line);
+			}
+			return;
+		};
+		if Self::is_salt_call(&msg) && msg.get("id").is_some() {
+			self.salt_call(&msg);
+			return;
+		}
 		if self.child.is_some() && !self.handshaking {
+			// Only the first page of Studio's tools gets Salt's added.
+			if msg["method"] == "tools/list" && msg["params"]["cursor"].is_null() {
+				self.list_ids.insert(msg["id"].to_string());
+			}
 			if !self.to_child(&line) {
 				log::warn!("StudioMCP stdin closed");
 			}
 			return;
 		}
-		let Ok(msg) = serde_json::from_str::<Value>(&line) else {
-			return;
-		};
 		if self.handshaking {
 			// Requests arriving mid-handshake are forwarded after it.
 			if msg["method"] == "notifications/initialized" {
@@ -153,6 +230,17 @@ impl Bridge {
 			}
 			return;
 		}
+		if !self.list_ids.is_empty()
+			&& let Ok(mut msg) = serde_json::from_str::<Value>(&line)
+			&& self.list_ids.remove(&msg["id"].to_string())
+		{
+			if let Some(list) = msg["result"]["tools"].as_array_mut() {
+				list.retain(|t| !t["name"].as_str().is_some_and(|n| n.starts_with(tools::PREFIX)));
+				list.extend(self.salt_tools());
+			}
+			self.send(&msg);
+			return;
+		}
 		self.send_raw(&line);
 	}
 
@@ -163,6 +251,8 @@ impl Bridge {
 		self.child = None;
 		log::warn!("StudioMCP exited; waiting for Studio");
 		self.handshaking = false;
+		// Lists StudioMCP will never answer.
+		self.list_ids.clear();
 		// Requests sent to the dead server get no answer otherwise.
 		for p in std::mem::take(&mut self.pending) {
 			if let Ok(msg) = serde_json::from_str::<Value>(&p) {
@@ -276,7 +366,13 @@ pub fn run() -> std::process::ExitCode {
 		handshaking: false,
 		pending: Vec::new(),
 		next_check: Instant::now(),
+		salt: false,
+		salt_checking: false,
+		next_salt_check: Instant::now(),
+		list_ids: HashSet::new(),
 	};
+	// Know about Salt's tools before the client first asks for the list.
+	b.salt = Client::from_config().and_then(|c| c.status()).is_ok_and(|s| s["enabled"] == true);
 	log::info!("Salt MCP bridge started; waiting for Studio via {}", winehost::socket_path().display());
 	b.try_start();
 
@@ -286,7 +382,12 @@ pub fn run() -> std::process::ExitCode {
 			Event::ClientEof => break,
 			Event::Child(g, l) => b.on_child(g, l),
 			Event::ChildExit(g) => b.on_child_exit(g),
-			Event::Tick => b.try_start(),
+			Event::SaltReply(l) => b.send_raw(&l),
+			Event::SaltAvailable(up) => b.on_salt_available(up),
+			Event::Tick => {
+				b.try_start();
+				b.check_salt();
+			}
 		}
 	}
 	b.shutdown();

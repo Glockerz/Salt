@@ -50,6 +50,74 @@ pub const THEMES: &[&str] = &["auto", "light", "dark"];
 /// Where Roblox's own log is read from.
 pub const LOG_SOURCES: &[&str] = &["file", "debugger"];
 
+/// When Blender changes reach Studio. Order must match the manager UI.
+/// "live": while you edit; "save": when the .blend file is saved;
+/// "manual": only when asked (Blender's Send button or an AI tool).
+pub const BLENDER_SYNC: &[&str] = &["live", "save", "manual", "off"];
+
+/// What a Blender mesh becomes in Studio. Order must match the manager UI.
+/// "editable": an EditableMesh preview, instant but not saved with the
+/// place until committed; "asset": uploaded with the Studio user's
+/// account on every sync, so it is saved, but never live.
+pub const BLENDER_MESH: &[&str] = &["editable", "asset"];
+
+/// Salt's Studio link: the local server Salt's Studio plugin, AI tools
+/// and the Blender add-on talk to.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Link {
+	/// Install the Studio plugin and serve the link.
+	pub enabled: bool,
+	/// TCP port on 127.0.0.1.
+	pub port: u16,
+	pub blender_sync: String,
+	pub blender_mesh: String,
+	/// Studs per Blender unit.
+	pub blender_scale: f64,
+	/// Send Blender image textures (color maps) as well as geometry.
+	pub blender_textures: bool,
+}
+
+impl Default for Link {
+	fn default() -> Self {
+		Link {
+			enabled: true,
+			port: 13470,
+			blender_sync: "live".into(),
+			blender_mesh: "editable".into(),
+			blender_scale: 1.0,
+			blender_textures: true,
+		}
+	}
+}
+
+impl Link {
+	/// When Blender updates are accepted, given the mesh kind: an asset
+	/// is uploaded on every update, so it is never live.
+	pub fn effective_sync(&self) -> &str {
+		if self.blender_mesh == "asset" && self.blender_sync == "live" {
+			"save"
+		} else {
+			&self.blender_sync
+		}
+	}
+
+	/// Whether an update sent for `reason` ("live", "save" or "manual")
+	/// is accepted under the current settings.
+	pub fn accepts(&self, reason: &str) -> bool {
+		if !self.enabled || !matches!(reason, "live" | "save" | "manual") {
+			return false;
+		}
+		match (self.effective_sync(), reason) {
+			("off", _) => false,
+			("live", _) => true,
+			("save", "save" | "manual") => true,
+			("manual", "manual") => true,
+			_ => false,
+		}
+	}
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Studio {
@@ -92,6 +160,7 @@ pub struct Config {
 	pub theme: String,
 	/// Install new Salt releases in the background (flatpak only).
 	pub auto_update: bool,
+	pub link: Link,
 }
 
 impl Default for Studio {
@@ -135,6 +204,7 @@ impl Default for Config {
 			icon: "auto".into(),
 			theme: "auto".into(),
 			auto_update: true,
+			link: Link::default(),
 		}
 	}
 }
@@ -151,6 +221,14 @@ pub enum Error {
 	Theme,
 	#[error("virtual_desktop must be a resolution like 1920x1080")]
 	Desktop,
+	#[error("link.blender_sync must be one of {BLENDER_SYNC:?}")]
+	BlenderSync,
+	#[error("link.blender_mesh must be one of {BLENDER_MESH:?}")]
+	BlenderMesh,
+	#[error("link.blender_scale must be between 0.001 and 1000")]
+	BlenderScale,
+	#[error("link.port must be 1024 or higher")]
+	LinkPort,
 	#[error("{0}")]
 	Toml(#[from] toml::de::Error),
 	#[error("{0}")]
@@ -196,6 +274,18 @@ impl Config {
 		}
 		if !self.studio.desktop.is_empty() && !valid_resolution(&self.studio.desktop) {
 			return Err(Error::Desktop);
+		}
+		if !BLENDER_SYNC.contains(&self.link.blender_sync.as_str()) {
+			return Err(Error::BlenderSync);
+		}
+		if !BLENDER_MESH.contains(&self.link.blender_mesh.as_str()) {
+			return Err(Error::BlenderMesh);
+		}
+		if !(0.001..=1000.0).contains(&self.link.blender_scale) {
+			return Err(Error::BlenderScale);
+		}
+		if self.link.port < 1024 {
+			return Err(Error::LinkPort);
 		}
 		Ok(())
 	}
@@ -476,6 +566,42 @@ mod tests {
 		assert_eq!(fitting_resolution(3440, 1440 - 120), "1920x1200");
 		assert_eq!(fitting_resolution(1920, 1080 - 120), "1600x900");
 		assert_eq!(fitting_resolution(1366, 768 - 120), "800x600");
+	}
+
+	#[test]
+	fn link_settings() {
+		let cfg = Config::parse("[link]\nblender_sync = \"save\"\nblender_scale = 0.5\n").unwrap();
+		assert_eq!(cfg.link.blender_sync, "save");
+		assert!(cfg.link.enabled);
+		assert_eq!(cfg.link.port, 13470);
+		assert!(Config::parse("[link]\nblender_sync = \"always\"\n").is_err());
+		assert!(Config::parse("[link]\nblender_mesh = \"fbx\"\n").is_err());
+		assert!(Config::parse("[link]\nblender_scale = 0.0\n").is_err());
+		assert!(Config::parse("[link]\nport = 80\n").is_err());
+		// Defaults stay out of the file.
+		assert!(!Config::default().encode().unwrap().contains("link"));
+	}
+
+	#[test]
+	fn link_accepts() {
+		let mut l = Link::default();
+		assert!(l.accepts("live") && l.accepts("save") && l.accepts("manual"));
+		l.blender_sync = "save".into();
+		assert!(!l.accepts("live") && l.accepts("save") && l.accepts("manual"));
+		l.blender_sync = "manual".into();
+		assert!(!l.accepts("live") && !l.accepts("save") && l.accepts("manual"));
+		l.blender_sync = "off".into();
+		assert!(!l.accepts("manual"));
+		// Assets are uploaded on every update, so live means on save.
+		l.blender_sync = "live".into();
+		l.blender_mesh = "asset".into();
+		assert_eq!(l.effective_sync(), "save");
+		assert!(!l.accepts("live") && l.accepts("save"));
+		l.blender_mesh = "editable".into();
+		l.enabled = false;
+		assert!(!l.accepts("manual"));
+		l.enabled = true;
+		assert!(!l.accepts("bogus"));
 	}
 
 	#[test]

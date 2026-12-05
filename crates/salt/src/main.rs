@@ -7,6 +7,7 @@ mod discord;
 mod gamemode;
 mod i18n;
 mod icon;
+mod link;
 mod logging;
 mod mcp;
 mod migrate;
@@ -34,6 +35,7 @@ fn main() -> ExitCode {
 
 	match std::env::args().nth(1).as_deref() {
 		Some("mcp") => return mcp::run(),
+		Some("studio") => return link::cli::run(&std::env::args().skip(2).collect::<Vec<_>>()),
 		Some("fix-paths") => return migrate::run(&std::env::args().skip(2).collect::<Vec<_>>()),
 		Some("--version" | "version") => {
 			println!("salt {}", env!("CARGO_PKG_VERSION"));
