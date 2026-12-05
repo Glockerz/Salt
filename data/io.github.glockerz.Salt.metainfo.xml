@@ -21,6 +21,14 @@
 	</supports>
 	<content_rating type="oars-1.1"/>
 	<releases>
+		<release version="2.0.13" date="2026-12-04">
+			<description>
+				<p>Studio Link now works: Salt installs the SaltLink plugin where Studio actually loads local plugins (2.0.12 put it where Studio never looked), as a model file Studio accepts.</p>
+				<p>New setting Keep Studio Position: when a mesh is sent again from a file or Blender, the part stays where you moved or rotated it in Studio.</p>
+				<p>Fixed stopping playtests, running code on a playtest's client, and reading prints from scripts and plugins in Output. A clearer message when uploads need Studio's CreateAssetAsync beta.</p>
+				<p>AI tools get a usage guide when they connect, and salt studio guide prints the full guide.</p>
+			</description>
+		</release>
 		<release version="2.0.12" date="2026-12-04">
 			<description>
 				<p>New Studio Link settings: Salt can install its own Roblox Studio plugin and connect to it from your computer only, protected by a pairing key. AI tools get salt_* tools beside Studio's own for running Luau, finding instances, batch edits, reading Output, screenshots, playtests and mesh imports. The same tools are available from the command line as salt studio.</p>

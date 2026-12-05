@@ -434,10 +434,11 @@ impl Manager {
 		let mesh: adw::ComboRow = obj(b, "blender_mesh_row");
 		let scale: adw::SpinRow = obj(b, "blender_scale_row");
 		let textures: adw::SwitchRow = obj(b, "blender_textures_row");
+		let keep: adw::SwitchRow = obj(b, "keep_position_row");
 		let key: adw::ActionRow = obj(b, "link_key_row");
 		let addon: adw::ButtonRow = obj(b, "blender_addon_row");
 		let dependents: Vec<gtk::Widget> =
-			vec![sync.clone().upcast(), mesh.clone().upcast(), scale.clone().upcast(), textures.clone().upcast(), key.clone().upcast()];
+			vec![sync.clone().upcast(), mesh.clone().upcast(), scale.clone().upcast(), textures.clone().upcast(), keep.clone().upcast(), key.clone().upcast()];
 		let set_sensitive = {
 			let dependents = dependents.clone();
 			move |on: bool| dependents.iter().for_each(|w| w.set_sensitive(on))
@@ -457,6 +458,7 @@ impl Manager {
 		mesh_subtitle(&mesh);
 		scale.set_value(link.blender_scale);
 		textures.set_active(link.blender_textures);
+		keep.set_active(link.keep_position);
 
 		{
 			let core = core.clone();
@@ -525,6 +527,13 @@ impl Manager {
 			let core = core.clone();
 			textures.connect_active_notify(move |r| {
 				core.cfg.write().unwrap().link.blender_textures = r.is_active();
+				save(&core);
+			});
+		}
+		{
+			let core = core.clone();
+			keep.connect_active_notify(move |r| {
+				core.cfg.write().unwrap().link.keep_position = r.is_active();
 				save(&core);
 			});
 		}
@@ -772,6 +781,7 @@ mod tests {
 			"blender_mesh_row",
 			"blender_scale_row",
 			"blender_textures_row",
+			"keep_position_row",
 			"link_key_row",
 			"link_key_copy",
 			"link_key_new",

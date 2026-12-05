@@ -305,6 +305,12 @@
                               </object>
                             </child>
                             <child>
+                              <object class="AdwSwitchRow" id="keep_position_row">
+                                <property name="subtitle" translatable="yes">When a mesh is sent again, leave it where you moved or rotated it in Studio instead of placing it as in the file or Blender</property>
+                                <property name="title" translatable="yes">Keep Studio Position</property>
+                              </object>
+                            </child>
+                            <child>
                               <object class="AdwActionRow" id="link_key_row">
                                 <property name="subtitle" translatable="yes">The Blender add-on finds it on its own; paste it there if Blender can't read Salt's files</property>
                                 <property name="title" translatable="yes">Pairing Key</property>

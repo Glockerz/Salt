@@ -190,9 +190,10 @@ restarts. Reconnecting the MCP server while Studio is open is safe.
 ## Studio Link: Salt's own Studio tools and Blender
 
 With **Settings → Studio Link** on (the default), Salt adds a small plugin
-(`SaltLink`) to Studio when Studio starts. AI tools and Blender then work in
-Studio through Salt, on top of what Studio's own MCP server offers. The first
-time, Studio may ask whether SaltLink may connect to `127.0.0.1`: allow it.
+(`SaltLink`) to Studio when Studio starts; it is listed under **Plugins →
+Manage Plugins**. AI tools and Blender then work in Studio through Salt, on
+top of what Studio's own MCP server offers. If Studio asks whether SaltLink
+may connect to `127.0.0.1`, allow it.
 
 The same `Roblox_Studio` MCP server from above lists these tools next to
 Studio's while Salt runs:
@@ -213,6 +214,12 @@ They are also on the command line, e.g. `salt studio run -e 'return #workspace:G
 `salt studio output --follow --level errors`, `salt studio screenshot shot.png`
 (prefix with `flatpak run io.github.glockerz.Salt`).
 
+AI tools learn how to use them from the MCP server's instructions and the
+tool descriptions. The full guide, with paths, edit ops, value formats,
+playtests and meshes, is [docs/studio-link.md](docs/studio-link.md); `salt
+studio guide` prints it, so an agent using only the command line can read it
+too.
+
 ### Blender
 
 1. In Salt's settings, **Studio Link → Save Blender Add-on…** (or
@@ -228,9 +235,10 @@ How it behaves is set in Salt's settings, so Blender and Studio always agree:
 | Setting | Choices |
 |---|---|
 | Blender Updates | **Live** (changes appear in Studio while you edit), **When Blender saves**, **Only when asked** (the add-on's Send button or an AI tool), **Off** |
-| Blender Meshes | **Preview**: an EditableMesh, instant, but not saved with the place until you press **Upload**. **Uploaded Asset**: uploaded with your Roblox account (no API key) every time, so it is saved, but never live |
+| Blender Meshes | **Preview**: an EditableMesh, instant, but not saved with the place until you press **Upload**. **Uploaded Asset**: uploaded with your Roblox account (no API key) every time, so it is saved, but never live. Uploading needs Studio's CreateAssetAsync beta: **File → Beta Features** in Studio |
 | Studs per Blender Unit | Scale (default 1) |
 | Blender Textures | Send image textures (the Base Color image) as well as shapes and colors |
+| Keep Studio Position | When a mesh is sent again (a re-imported file, or Blender), leave the part where you moved or rotated it in Studio instead of placing it as in the file or Blender |
 
 Salt converts Blender's Z-up to Roblox's Y-up, applies object scale and
 mirroring, keeps the object's origin as the part's pivot, and refuses meshes

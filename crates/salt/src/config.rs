@@ -76,6 +76,9 @@ pub struct Link {
 	pub blender_scale: f64,
 	/// Send Blender image textures (color maps) as well as geometry.
 	pub blender_textures: bool,
+	/// When a mesh already in Studio is sent again, keep the part where
+	/// it was moved or rotated to in Studio.
+	pub keep_position: bool,
 }
 
 impl Default for Link {
@@ -87,6 +90,7 @@ impl Default for Link {
 			blender_mesh: "editable".into(),
 			blender_scale: 1.0,
 			blender_textures: true,
+			keep_position: false,
 		}
 	}
 }

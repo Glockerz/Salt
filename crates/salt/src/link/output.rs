@@ -72,7 +72,10 @@ fn push(ring: &mut Ring, line: &str) {
 	let Some(i) = rest.find(" [") else { return };
 	let level = rest[..i].split_once(',').map(|(_, l)| l).unwrap_or("Info");
 	let msg = &rest[i + 1..];
-	let (level, text) = if let Some(t) = msg.strip_prefix("[FLog::Output] ") {
+	// Engine messages are Output; print/warn from scripts and plugins are
+	// CreatorOutput.
+	let output = msg.strip_prefix("[FLog::Output] ").or_else(|| msg.strip_prefix("[FLog::CreatorOutput] "));
+	let (level, text) = if let Some(t) = output {
 		let level = match level {
 			"Error" => "error",
 			"Warning" => "warning",
@@ -161,10 +164,11 @@ mod tests {
 		push(&mut r, "2026-11-29T01:24:26.481Z,0.48,01bc,6,Error [FLog::CreatorError] Error: boom");
 		push(&mut r, "2026-11-29T01:24:26.482Z,0.48,01bc,6 [FLog::Network] noise");
 		push(&mut r, "2026-11-29T01:24:26.483Z,0.48,01bc,6,Warning [FLog::CreatorWarning] Warning: meh");
+		push(&mut r, "2026-12-05T02:41:17.462Z,25.46,01d4,6,Info [FLog::CreatorOutput] SaltLink: connected to Salt (edit)");
 		let all: Vec<_> = r.entries.iter().map(|e| (e.level, e.text.as_str())).collect();
 		assert_eq!(
 			all,
-			[("info", "hello world"), ("warning", "careful"), ("error", "Error: boom"), ("warning", "Warning: meh")]
+			[("info", "hello world"), ("warning", "careful"), ("error", "Error: boom"), ("warning", "Warning: meh"), ("info", "SaltLink: connected to Salt (edit)")]
 		);
 		assert_eq!(r.entries[0].time, "2026-11-29T01:24:26.478Z");
 	}

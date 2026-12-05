@@ -499,8 +499,62 @@ end
 
 local function endTest()
 	local StudioTestService = game:GetService("StudioTestService")
-	StudioTestService:EndTest(nil)
+	-- EndTest refuses nil; the value goes back to whoever started the test.
+	StudioTestService:EndTest({ by = "Salt" })
 	return "ended"
+end
+
+--------------------------------------------------------------------------
+-- Playtest clients
+--
+-- Studio lets only the server make HTTP requests, so during Play the
+-- client's plugin can't reach Salt. The server's plugin makes a
+-- RemoteFunction in the playtest's copy of the place (never the edited
+-- place) and passes client commands through it.
+
+local RELAY = "SaltLinkRelay"
+
+local function relayRemote()
+	local rs = game:GetService("ReplicatedStorage")
+	local remote = rs:FindFirstChild(RELAY)
+	if not remote then
+		remote = Instance.new("RemoteFunction")
+		remote.Name = RELAY
+		remote.Archivable = false
+		remote.Parent = rs
+	end
+	return remote
+end
+
+local function relayClient(cmd)
+	if ROLE ~= "server" then
+		error("client commands go through the playtest server", 0)
+	end
+	local player = game:GetService("Players"):GetPlayers()[1]
+	if not player then
+		error("No playtest client is running (Run mode has no client; use Play).", 0)
+	end
+	local remote = relayRemote()
+	local done, reply = false, nil
+	task.spawn(function()
+		local ok, res = pcall(remote.InvokeClient, remote, player, cmd.cmd)
+		reply = if ok then res else { ok = false, error = "the client didn't answer: " .. tostring(res) }
+		done = true
+	end)
+	local deadline = os.clock() + 300
+	while not done do
+		if os.clock() > deadline or not player.Parent then
+			error("the playtest client stopped answering", 0)
+		end
+		task.wait(0.05)
+	end
+	if typeof(reply) ~= "table" then
+		error("the playtest client's SaltLink didn't answer", 0)
+	end
+	if not reply.ok then
+		error(reply.error or "failed on the client", 0)
+	end
+	return reply.value
 end
 
 --------------------------------------------------------------------------
@@ -676,7 +730,13 @@ local function upload(object, kind, name)
 		Description = "Imported by Salt",
 	})
 	if not ok then
-		error("upload failed: " .. tostring(res), 0)
+		local msg = tostring(res)
+		if string.find(msg, "not available yet", 1, true) then
+			msg ..= ". Turn on the CreateAssetAsync beta (Lua Asset Creation) in Studio's File > Beta Features, then restart Studio."
+		elseif string.find(msg, "does not support Mesh upload", 1, true) then
+			msg ..= ". Roblox hasn't enabled mesh uploads from plugins for this account yet; keep the preview, or import the file with Studio's 3D Importer."
+		end
+		error("upload failed: " .. msg, 0)
 	end
 	if res ~= Enum.CreateAssetResult.Success then
 		error(("upload failed: %s %s"):format(tostring(res), tostring(idOrErr)), 0)
@@ -747,10 +807,15 @@ local function mesh(cmd)
 	end
 
 	local work = function()
+		-- Where the part's pivot is in Studio now, if it was placed before.
+		local kept = if cmd.keep_position and state.part and state.part.Parent then state.part:GetPivot() else nil
 		if isNew then
 			local part = findPart(cmd.key)
 			local fresh = meshPartFrom(Content.fromObject(state.em), Enum.CollisionFidelity.Box)
 			if part then
+				if cmd.keep_position then
+					kept = part:GetPivot()
+				end
 				part:ApplyMesh(fresh)
 				part.Size = fresh.Size
 				fresh:Destroy()
@@ -769,6 +834,11 @@ local function mesh(cmd)
 			reapply(state)
 		end
 		place(state.part, cmd)
+		if kept then
+			-- Keep Studio Position: the mesh changes, the pivot stays put.
+			state.part:PivotTo(kept)
+			result.kept_position = true
+		end
 		setTexture(state, cmd, result)
 		if cmd.commit then
 			commit(state, cmd, result)
@@ -829,6 +899,7 @@ local handlers = {
 	apply = apply,
 	playtest = playtest,
 	end_test = endTest,
+	relay_client = relayClient,
 	mesh = mesh,
 	mesh_remove = removeMesh,
 }
@@ -958,4 +1029,23 @@ plugin.Unloading:Connect(function()
 	task.spawn(post, { instance = INSTANCE, role = ROLE, bye = true })
 end)
 
-task.spawn(loop)
+if ROLE == "client" then
+	-- No HTTP here: answer the server's plugin instead (see relayClient).
+	log("loaded (client), answering through the playtest server")
+	task.spawn(function()
+		local remote = game:GetService("ReplicatedStorage"):WaitForChild(RELAY, 120)
+		if not remote then
+			log("the playtest server's SaltLink didn't set up client commands")
+			return
+		end
+		remote.OnClientInvoke = function(cmd)
+			return handle(cmd)
+		end
+	end)
+else
+	log(("loaded (%s), connecting to Salt on 127.0.0.1:%d"):format(ROLE, PORT))
+	if ROLE == "server" then
+		relayRemote()
+	end
+	task.spawn(loop)
+end

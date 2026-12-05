@@ -8,11 +8,16 @@ use serde_json::{Value, json};
 
 use super::client::Client;
 
+/// docs/studio-link.md, so the guide matches the installed Salt.
+const GUIDE: &str = include_str!("../../../../docs/studio-link.md");
+
 const USAGE: &str = "\
 Usage: salt studio <command> [options]
 
 Talks to Roblox Studio through Salt's Studio Link (Studio must be running
-through Salt, with a place open).
+through Salt, with a place open). Results are JSON on stdout. For how to
+use the tools (paths, edit ops, values, playtests, meshes), run:
+salt studio guide
 
 Commands:
   status                         Plugin, Blender and settings status
@@ -29,6 +34,7 @@ Commands:
   blender [--commit] [OBJECT ...]  Send the Blender selection (or the objects named)
   call TOOL [JSON]               Call any tool by name
   tools                          List the tools as JSON
+  guide                          Print the guide for AI agents and scripts
   blender-addon [FILE]           Write the Blender add-on (default salt_link.py)
   pair                           Show the port and pairing key for the Blender add-on
   serve [--port N]               Run only the link, without Salt's UI (for testing)
@@ -216,6 +222,10 @@ fn run_inner(argv: &[String]) -> Result<(), String> {
 			print(&super::tools::definitions());
 			return Ok(());
 		}
+		"guide" => {
+			print!("{GUIDE}");
+			return Ok(());
+		}
 		"blender-addon" => {
 			let out = a.positional.first().map(String::as_str).unwrap_or("salt_link.py");
 			std::fs::write(out, super::plugin::addon()).map_err(|e| format!("{out}: {e}"))?;
@@ -306,6 +316,15 @@ pub fn run(argv: &[String]) -> ExitCode {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn guide_is_built_in() {
+		assert!(GUIDE.starts_with("# Studio Link"));
+		for tool in ["salt_status", "salt_query", "salt_apply", "salt_run", "salt_output", "salt_screenshot", "salt_playtest", "salt_import_file", "salt_import_from_blender"] {
+			assert!(GUIDE.contains(tool), "guide misses {tool}");
+		}
+		assert!(USAGE.contains("salt studio guide"));
+	}
 
 	fn args(s: &[&str]) -> Args {
 		parse(&s.iter().map(|s| s.to_string()).collect::<Vec<_>>()).unwrap()

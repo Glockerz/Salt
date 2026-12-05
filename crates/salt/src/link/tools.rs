@@ -15,7 +15,7 @@ pub const PREFIX: &str = "salt_";
 pub fn definitions() -> Value {
 	let target = json!({
 		"type": "string", "enum": ["edit", "server", "client"],
-		"description": "Which DataModel: edit (default) or, during a playtest, its server or client.",
+		"description": "Which DataModel: edit (default, the place being edited) or, during a playtest, its server or client (Play mode only).",
 	});
 	json!([
 		{
@@ -56,7 +56,7 @@ pub fn definitions() -> Value {
 		},
 		{
 			"name": "salt_output",
-			"description": "Reads Studio's Output (prints, warnings, script errors) from Studio's log files. Works while Studio is busy or a playtest runs. Pass next_since from the previous call as since to get only new lines.",
+			"description": "Reads Studio's Output (engine messages, prints and warnings from scripts and plugins, errors) from Studio's log files. Works while Studio is busy or a playtest runs. Pass next_since from the previous call as since to get only new lines.",
 			"inputSchema": {"type": "object", "properties": {
 				"since": {"type": "integer"},
 				"limit": {"type": "integer", "description": "Most lines (default 100)."},
@@ -73,7 +73,7 @@ pub fn definitions() -> Value {
 		},
 		{
 			"name": "salt_playtest",
-			"description": "Starts or stops a playtest. start runs Play (with a character) or Run (no character); stop ends the running test. Read results with salt_output, or salt_run with target server.",
+			"description": "Starts or stops a playtest. start runs Play (a character, with a server and a client) or Run (no character, no client); stop ends the running test, discarding changes made during it. Only one runs at a time. Inspect it with salt_run (target server or client) and salt_output.",
 			"inputSchema": {"type": "object", "required": ["action"], "properties": {
 				"action": {"type": "string", "enum": ["start", "stop"]},
 				"mode": {"type": "string", "enum": ["play", "run"], "description": "For start (default play)."},
@@ -81,7 +81,7 @@ pub fn definitions() -> Value {
 		},
 		{
 			"name": "salt_import_file",
-			"description": "Imports a mesh file (Wavefront .obj) into Studio as a MeshPart. By default it becomes an EditableMesh preview, which is not saved with the place; commit uploads it with the Studio user's account so it is saved. The file must be where Salt can read it (Documents or Pictures under Flatpak).",
+			"description": "Imports a mesh file (Wavefront .obj) into Studio as a MeshPart. By default it becomes an EditableMesh preview, which is not saved with the place; commit uploads it with the Studio user's account so it is saved (ask the user first: it creates an asset). Importing the same file again updates that MeshPart in place, keeping its other properties but taking position and size from the file. The file must be where Salt can read it (Documents or Pictures under Flatpak).",
 			"inputSchema": {"type": "object", "required": ["path"], "properties": {
 				"path": {"type": "string"},
 				"name": {"type": "string"},
@@ -91,7 +91,7 @@ pub fn definitions() -> Value {
 		},
 		{
 			"name": "salt_import_from_blender",
-			"description": "Sends meshes from the open Blender scene to Studio through the Salt Link add-on: the selected objects, or the ones named. commit uploads them as saved assets with the Studio user's account instead of EditableMesh previews. Follows the Blender settings in Salt (it fails if Blender updates are off).",
+			"description": "Sends meshes from the open Blender scene to Studio through the Salt Link add-on: the selected objects, or the ones named. commit uploads them as saved assets with the Studio user's account instead of EditableMesh previews (ask the user first: it creates assets). Follows the Blender settings in Salt (it fails if Blender updates are off).",
 			"inputSchema": {"type": "object", "properties": {
 				"objects": {"type": "array", "items": {"type": "string"}, "description": "Blender object names (default: the selection)."},
 				"commit": {"type": "boolean"},

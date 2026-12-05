@@ -24,6 +24,27 @@
 //! they are added to Studio's tool list, and calls to them go to that
 //! Salt instead of StudioMCP.
 
+/// Sent to MCP clients on connect: how to use the tools, in brief. The
+/// full guide is docs/studio-link.md (`salt studio guide`).
+const INSTRUCTIONS: &str = "\
+Roblox Studio tools appear once Studio is running under Salt; Studio's own tools and Salt's \
+salt_* tools are listed together.
+
+Using the salt_* tools:
+- Start with salt_status. studio_connected true with an \"edit\" plugin means a place is open \
+and ready. If not, ask the user to open a place in Studio and check Plugins > Manage Plugins \
+for SaltLink; Salt installs it when Studio starts.
+- Find instances with salt_query and change them with salt_apply (batched, one undo step, all \
+or nothing). Use salt_run for anything else in Luau; return a value to see it.
+- Paths are dotted from game: Workspace.Map.Door.
+- Check visual changes with salt_screenshot; read prints and errors with salt_output (pass \
+next_since back as since).
+- Playtests: salt_playtest start (play has a client, run doesn't), then salt_run with target \
+server or client, then salt_playtest stop. Changes made during a playtest are discarded.
+- Mesh imports are previews that aren't saved with the place unless commit is true, which \
+uploads an asset to the user's account: ask before committing.
+- Nothing is saved or published until the user saves. The full guide: `salt studio guide`.";
+
 use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Write};
 use std::sync::mpsc::{Sender, channel};
@@ -157,9 +178,7 @@ impl Bridge {
 					"protocolVersion": version,
 					"capabilities": {"tools": {"listChanged": true}},
 					"serverInfo": {"name": "Roblox Studio (Salt bridge)", "version": env!("CARGO_PKG_VERSION")},
-					"instructions": "Roblox Studio tools appear once Studio is running under Salt. Salt's own \
-						salt_* tools (run Luau, query and batch-edit instances, read Output, screenshots, \
-						playtests, mesh import from files and Blender) appear while Salt runs with Studio Link on.",
+					"instructions": INSTRUCTIONS,
 				})
 			}
 			"ping" => json!({}),

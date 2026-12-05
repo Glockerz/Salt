@@ -161,6 +161,35 @@ fn roles_are_separate() {
 }
 
 #[test]
+fn keep_position_setting_reaches_the_plugin() {
+	let h = harness();
+	poll(&h, "p1", "edit", vec![], 0.0);
+	h.settings.lock().unwrap().keep_position = true;
+	let (s, _) = post(&h, "/blender/mesh", &json!({"reason": "live", "objects": [tri("a", 1.0)]}));
+	assert_eq!(s, 202);
+	let cmds = poll(&h, "p1", "edit", vec![], 1.0);
+	assert_eq!(cmds[0]["keep_position"], true);
+}
+
+#[test]
+fn client_commands_go_through_the_server() {
+	let h = harness();
+	poll(&h, "edit1", "edit", vec![], 0.0);
+	// Without a playtest the error still names the client.
+	let e = h.client.call("salt_run", &json!({"code": "x", "target": "client"})).unwrap_err();
+	assert!(e.contains("No playtest client"), "{e}");
+	poll(&h, "srv1", "server", vec![], 0.0);
+	let c = Client::new(h.port, TOKEN.into());
+	let caller = thread::spawn(move || c.call("salt_run", &json!({"code": "return 1", "target": "client"})));
+	let cmds = poll(&h, "srv1", "server", vec![], 5.0);
+	assert_eq!(cmds[0]["type"], "relay_client");
+	assert_eq!(cmds[0]["cmd"]["type"], "run");
+	assert_eq!(cmds[0]["cmd"]["code"], "return 1");
+	poll(&h, "srv1", "server", vec![json!({"id": cmds[0]["id"], "ok": true, "value": {"returned": 1}})], 0.0);
+	assert_eq!(caller.join().unwrap().unwrap()["returned"], 1);
+}
+
+#[test]
 fn unanswered_calls_time_out() {
 	let h = harness();
 	poll(&h, "p1", "edit", vec![], 0.0);
@@ -234,6 +263,7 @@ fn live_updates_coalesce() {
 	assert_eq!(a["type"], "mesh");
 	assert_eq!(a["mode"], "editable");
 	assert_eq!(a["commit"], false);
+	assert_eq!(a["keep_position"], false, "off by default");
 	// The newest: z = 3 is the tallest of the three (Blender Z is Roblox Y).
 	assert_eq!(a["size"][1], 3.0);
 	// Bad objects are reported, good ones still go.

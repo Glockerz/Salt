@@ -159,6 +159,12 @@ impl Link {
 
 	/// Runs a command in Studio and waits for its result.
 	pub fn call_plugin(&self, role: &str, body: Value, timeout: Duration) -> Reply {
+		// A playtest client can't make HTTP requests, so its commands go
+		// to the playtest server's plugin, which passes them on.
+		let (asked, role, body) = match role {
+			"client" => ("client", "server", json!({"type": "relay_client", "cmd": body})),
+			r => (r, r, body),
+		};
 		let (tx, rx) = channel();
 		let id = {
 			let mut st = self.st.lock().unwrap();
@@ -168,7 +174,7 @@ impl Link {
 						place), and if Studio asks whether SaltLink may connect to 127.0.0.1, allow it. The plugin \
 						comes with Salt's Studio Link setting and loads when Studio starts."
 						.into(),
-					_ => format!("No playtest {role} is running, so there's nothing to send this to."),
+					_ => format!("No playtest {asked} is running, so there's nothing to send this to."),
 				});
 			}
 			let id = st.next_id;
@@ -222,6 +228,7 @@ impl Link {
 		st.next_id += 1;
 		let mut body = p.cmd;
 		body["mode"] = json!(mode);
+		body["keep_position"] = json!(self.settings().keep_position);
 		body["commit"] = json!(commit);
 		if commit && let Some(asset) = st.manifest.get(&p.hash) {
 			body["asset_id"] = json!(asset);
@@ -558,6 +565,7 @@ impl Link {
 			"port": self.port,
 			"studio_connected": Self::live_poller(&st, "edit"),
 			"plugins": plugins,
+			"keep_position": s.keep_position,
 			"blender": {
 				"connected": st.blender_seen.is_some_and(|t| t.elapsed() < BLENDER_TIMEOUT),
 				"sync": s.effective_sync(),
