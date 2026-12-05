@@ -21,6 +21,12 @@
 	</supports>
 	<content_rating type="oars-1.1"/>
 	<releases>
+		<release version="2.0.15" date="2026-12-04">
+			<description>
+				<p>New Studio Theme settings: give Studio your own colors, such as an OLED black background, with any text, accent, script editor background and syntax colors. Salt patches them into Studio's theme before it starts and can restore Roblox's exactly. The window, Properties, Output and the script editor change; Explorer, the ribbon, Toolbox and the start page keep Roblox's colors.</p>
+				<p>Choose any installed font and size for the script editor and for Output and the command bar.</p>
+			</description>
+		</release>
 		<release version="2.0.14" date="2026-12-04">
 			<description>
 				<p>When Studio restarts itself, for example after turning on a Beta Feature, Salt keeps running for the new Studio, so Studio Link, the MCP tools and the Output log keep working. Before, Salt quit with the old Studio.</p>
