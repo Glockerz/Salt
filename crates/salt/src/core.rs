@@ -50,6 +50,9 @@ pub trait Frontend: Send + Sync {
 	fn dark(&self) -> bool;
 	/// Called when the Wine root changes outside the manager's editing.
 	fn wine_root_changed(&self, path: &str);
+	/// Asks a yes/no question, blocking until it is answered; the
+	/// yes button is labelled `yes`. False on dismissal.
+	fn ask(&self, heading: &str, body: &str, yes: &str) -> bool;
 }
 
 pub struct Core {
@@ -424,6 +427,7 @@ impl Core {
 		let busy = Busy(&self.busy);
 
 		self.fe.show_bootstrapper(true);
+		self.clear_stale_session();
 		let r = self.setup().map_err(|e| err(format!("setup: {e}")));
 		drop(busy);
 		if let Err(e) = r {
@@ -435,6 +439,55 @@ impl Core {
 		self.hold.lock().unwrap().take();
 		self.fe.show_bootstrapper(false);
 		r
+	}
+
+	/// Stops a Wine session an earlier Salt left behind, before this
+	/// Salt starts its first Studio.
+	///
+	/// Every Salt gets its own Flatpak sandbox, but they share one /tmp
+	/// and so one wineserver socket. A wineserver an earlier Salt left
+	/// running was found by the next one, which started Studio inside
+	/// it; when a frozen Studio was left there too, the new Studio handed
+	/// its launch to that one and quit, so Studio never appeared. The
+	/// earlier sandbox's processes can't be seen from here, but the
+	/// wineserver lists them.
+	fn clear_stale_session(&self) {
+		if self.count.load(Ordering::SeqCst) > 0 || !self.studio_mains().is_empty() {
+			return;
+		}
+		let pfx = self.pfx();
+		if !pfx.running() {
+			return;
+		}
+		let studio = match session_processes(&pfx) {
+			Some(names) => {
+				log::info!("Found a Wine session Salt didn't start processes={names:?}");
+				names.iter().any(|n| n.eq_ignore_ascii_case("RobloxStudioBeta.exe"))
+			}
+			None => {
+				log::warn!("Found a Wine session that doesn't respond");
+				false
+			}
+		};
+		// That Studio may be a working one with unsaved changes.
+		if studio
+			&& !self.fe.ask(
+				&l("Roblox Studio is already running"),
+				&l("A Roblox Studio that this Salt didn't start is still running, and may be frozen. \
+				    Stop it and start a new one? Unsaved changes in it are lost."),
+				&l("Stop and Restart"),
+			) {
+			log::info!("Keeping the running Wine session");
+			return;
+		}
+		log::info!("Stopping the leftover Wine session studio={studio}");
+		self.message(&l("Stopping Leftover Processes"));
+		self.hold.lock().unwrap().take();
+		let _ = pfx.server(&[wine::server::KILL, "9"]);
+		let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+		while pfx.running() && std::time::Instant::now() < deadline {
+			std::thread::sleep(std::time::Duration::from_millis(100));
+		}
 	}
 
 	/// Prepares Studio, the prefix, WebView2 and DXVK.
@@ -825,10 +878,14 @@ impl Core {
 		// Studios already running aren't this launch's (see relaunched).
 		let before = self.studio_mains();
 		let mut child = cmd.spawn()?;
+		// A login callback is no Studio instance: counting it let its exit
+		// be subtracted twice (by its process and by its log), and the
+		// count wrapped below zero. Salt then believed Studios were still
+		// running, skipped setup, and left Wine running at exit.
 		if !auth {
 			self.child.store(child.id(), Ordering::SeqCst);
+			self.count.fetch_add(1, Ordering::SeqCst);
 		}
-		self.count.fetch_add(1, Ordering::SeqCst);
 		// Studio connects to the wineserver within moments of starting.
 		if let Some(hold) = self.hold.lock().unwrap().take() {
 			std::thread::spawn(move || {
@@ -850,9 +907,9 @@ impl Core {
 		}
 		if !auth {
 			self.child.store(0, Ordering::SeqCst);
-		}
-		if self.count.fetch_sub(1, Ordering::SeqCst) == 1 {
-			self.stop_log_watcher();
+			if self.uncount() == 1 {
+				self.stop_log_watcher();
+			}
 		}
 		let status = status?;
 		use std::os::unix::process::ExitStatusExt;
@@ -864,6 +921,14 @@ impl Core {
 			return Err(err(format!("Studio exited with {status}")));
 		}
 		Ok(())
+	}
+
+	/// Counts one Studio fewer, never below zero. Returns the count
+	/// before.
+	fn uncount(&self) -> usize {
+		self.count
+			.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+			.unwrap_or(0)
 	}
 
 	fn start_log_watcher(&self) {
@@ -973,12 +1038,17 @@ impl Core {
 	/// the sandbox alive, and an orphaned StudioMCP keeps its MCP bridge
 	/// connected to nothing. Only done under Flatpak, where /proc shows
 	/// just this sandbox.
-	pub fn reap_sandbox(&self) {
+	///
+	/// Returns false when a Studio still runs, and so everything is left.
+	/// Only Studio itself counts: WebView2's processes name
+	/// RobloxStudioBeta.exe in their arguments, and when they were left
+	/// behind they used to keep everything else from being stopped.
+	pub fn reap_sandbox(&self) -> bool {
 		if !INFO.flatpak {
-			return;
+			return true;
 		}
 		let me = std::process::id();
-		let others = || -> Vec<(i32, String)> {
+		let others = || -> Vec<(i32, Vec<u8>)> {
 			let Ok(rd) = std::fs::read_dir("/proc") else {
 				return Vec::new();
 			};
@@ -988,19 +1058,20 @@ impl Core {
 				.filter_map(|pid| {
 					let cmd = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
 					// Kernel threads and zombies have none.
-					(!cmd.is_empty()).then(|| (pid, String::from_utf8_lossy(&cmd).replace('\0', " ")))
+					(!cmd.is_empty()).then_some((pid, cmd))
 				})
 				.collect()
 		};
 		let procs = others();
 		if procs.is_empty() {
-			return;
+			return true;
 		}
-		if procs.iter().any(|(_, c)| c.contains("RobloxStudioBeta.exe")) {
-			return;
+		if procs.iter().any(|(_, c)| is_studio_main(c)) {
+			return false;
 		}
 		// TERM lets a live wineserver save the registry.
 		for (pid, cmd) in &procs {
+			let cmd = String::from_utf8_lossy(cmd).replace('\0', " ");
 			log::info!("Stopping leftover process pid={pid} cmd={cmd}");
 			// SAFETY: plain kill(2) on a PID in this sandbox.
 			unsafe { libc::kill(*pid, libc::SIGTERM) };
@@ -1008,7 +1079,7 @@ impl Core {
 		let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
 		while std::time::Instant::now() < deadline {
 			if others().is_empty() {
-				return;
+				return true;
 			}
 			std::thread::sleep(std::time::Duration::from_millis(100));
 		}
@@ -1016,6 +1087,7 @@ impl Core {
 			// SAFETY: as above.
 			unsafe { libc::kill(pid, libc::SIGKILL) };
 		}
+		true
 	}
 
 	// ---- Manager actions ----------------------------------------------
@@ -1074,9 +1146,8 @@ impl LogEvents for Core {
 
 	fn instance_exited(&self) {
 		// Only extra instances; the launched one is tracked by its process.
-		if self.count.load(Ordering::SeqCst) > 1 {
+		if self.count.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| (n > 1).then(|| n - 1)).is_ok() {
 			log::warn!("Extra studio instance closed!");
-			self.count.fetch_sub(1, Ordering::SeqCst);
 		}
 	}
 
@@ -1250,6 +1321,31 @@ const LIGHT_THEME: &[(&str, &str)] = &[
 /// first argument, is RobloxStudioBeta.exe. Wine may show a Unix path, or
 /// a Windows command line in one argument (quoted, with its arguments
 /// after the .exe).
+/// The image names of the processes in the prefix's Wine session, from
+/// Wine's tasklist; None when the session doesn't answer in time.
+fn session_processes(pfx: &Prefix) -> Option<Vec<String>> {
+	let pfx = pfx.clone();
+	let (tx, rx) = std::sync::mpsc::channel();
+	std::thread::spawn(move || {
+		let _ = tx.send(pfx.wine("tasklist", std::iter::empty::<&str>()).output());
+	});
+	let (out, _) = rx.recv_timeout(std::time::Duration::from_secs(15)).ok()?.ok()?;
+	Some(parse_tasklist(&String::from_utf8_lossy(&out)))
+}
+
+/// Image names from tasklist's table, without tasklist itself and the
+/// start.exe that runs it.
+fn parse_tasklist(out: &str) -> Vec<String> {
+	out.lines()
+		.filter_map(|l| {
+			let l = l.trim();
+			let end = l.to_ascii_lowercase().find(".exe ")? + 4;
+			Some(l[..end].to_owned())
+		})
+		.filter(|n| !n.eq_ignore_ascii_case("tasklist.exe") && !n.eq_ignore_ascii_case("start.exe"))
+		.collect()
+}
+
 fn is_studio_main(cmdline: &[u8]) -> bool {
 	let first = cmdline.split(|&b| b == 0).next().unwrap_or_default();
 	let first = String::from_utf8_lossy(first).to_ascii_lowercase();
@@ -1274,6 +1370,20 @@ mod tests {
 		assert!(!is_studio_main(webview));
 		assert!(!is_studio_main(crash));
 		assert!(!is_studio_main(b""));
+	}
+
+	#[test]
+	fn tasklist() {
+		use super::parse_tasklist;
+		let out = "\r\nImage Name                     PID Session Name        Session#    Mem Usage\r\n\
+			========================= ======== ================ =========== ============\r\n\
+			services.exe                    48 Console                    1     12,880 K\r\n\
+			RobloxStudioBeta.exe           172 Console                    1  2,369,392 K\r\n\
+			msedgewebview2.exe            1248 Console                    1    325,740 K\r\n\
+			start.exe                     1860 Console                    1     39,468 K\r\n\
+			tasklist.exe                  1868 Console                    1     29,256 K\r\n";
+		assert_eq!(parse_tasklist(out), ["services.exe", "RobloxStudioBeta.exe", "msedgewebview2.exe"]);
+		assert!(parse_tasklist("").is_empty());
 	}
 
 	#[test]

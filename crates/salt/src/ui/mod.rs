@@ -184,11 +184,12 @@ impl Ui {
 		if let Err(e) = self.core.backup_settings() {
 			log::error!("Failed to backup Studio settings: {e}");
 		}
-		if self.core.count.load(std::sync::atomic::Ordering::Relaxed) > 1 {
-			log::warn!("Handing off Wineserver control!");
-		} else {
-			self.core.reap_sandbox();
+		// Decided by the processes themselves, not by Salt's count of
+		// Studios: a wrong count used to leave every Wine process running.
+		if self.core.reap_sandbox() {
 			log::info!("Goodbye!");
+		} else {
+			log::warn!("Handing off Wineserver control!");
 		}
 		logging::flush();
 	}
@@ -252,6 +253,23 @@ impl Frontend for GtkFrontend {
 
 	fn show_bootstrapper(&self, show: bool) {
 		ui(move |u| u.boot.show(&u.app, show));
+	}
+
+	fn ask(&self, heading: &str, body: &str, yes: &str) -> bool {
+		let (tx, rx) = std::sync::mpsc::channel();
+		let (heading, body, yes) = (heading.to_owned(), body.to_owned(), yes.to_owned());
+		ui(move |u| {
+			let d = adw::AlertDialog::new(Some(&heading), Some(&body));
+			d.add_responses(&[("cancel", &l("Cancel")), ("yes", &yes)]);
+			d.set_close_response("cancel");
+			d.set_default_response(Some("cancel"));
+			d.set_response_appearance("yes", adw::ResponseAppearance::Destructive);
+			let parent = u.app.active_window();
+			d.choose(parent.as_ref(), gio::Cancellable::NONE, move |r| {
+				let _ = tx.send(r == "yes");
+			});
+		});
+		rx.recv().unwrap_or(false)
 	}
 
 	fn error(&self, msg: String) {

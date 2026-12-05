@@ -75,7 +75,13 @@ pub fn from_seh(line: &str) -> Option<&str> {
 struct Tail {
 	file: File,
 	pending: Vec<u8>,
+	/// This Studio only handed a browser login to the running one: its
+	/// exit is not a Studio instance closing.
+	handoff: bool,
 }
+
+/// Studio's log line when it only passes a login to the running Studio.
+const HANDOFF: &str = "About to exit the main event loop due to external login";
 
 /// Follows Studio log files created after the watcher started, in any
 /// of `dirs`, until `stop` is set.
@@ -94,7 +100,7 @@ pub fn watch(dirs: Vec<PathBuf>, ev: Arc<dyn LogEvents>, stop: Arc<AtomicBool>) 
 					}
 					if let Ok(file) = File::open(&p) {
 						log::debug!("Following Roblox log {}", p.display());
-						tails.insert(p, Tail { file, pending: Vec::new() });
+						tails.insert(p, Tail { file, pending: Vec::new(), handoff: false });
 					}
 				}
 				for t in tails.values_mut() {
@@ -119,7 +125,10 @@ fn drain(t: &mut Tail, buf: &mut [u8], ev: &dyn LogEvents) {
 		let mut start = 0;
 		while let Some(i) = t.pending[start..].iter().position(|&b| b == b'\n') {
 			let line = String::from_utf8_lossy(&t.pending[start..start + i]);
-			if !line.is_empty() {
+			if line.contains(HANDOFF) {
+				t.handoff = true;
+			}
+			if !line.is_empty() && !(t.handoff && line.contains("About to exit the application")) {
 				handle(ev, &line);
 			}
 			start += i + 1;
@@ -223,12 +232,18 @@ mod tests {
 			let mut f = fs::OpenOptions::new().append(true).open(&p).unwrap();
 			f.write_all(b"ial,1,2,6 About to exit the application\n").unwrap();
 		}
+		// A login handoff exits at once; that is no Studio closing.
+		fs::write(
+			dir.join("0.743_Studio_3_last.log"),
+			"t,1,2,6 [FLog::StudioMain] About to exit the main event loop due to external login.\nt,1,2,6 [FLog::Output] About to exit the application, doing cleanup.\n",
+		)
+		.unwrap();
 		std::thread::sleep(Duration::from_millis(500));
 		stop.store(true, Ordering::Relaxed);
 		std::thread::sleep(Duration::from_millis(300));
 
 		assert_eq!(*r.started.lock().unwrap(), 1, "old files are ignored");
-		assert_eq!(*r.exited.lock().unwrap(), 1, "partial lines are joined");
+		assert_eq!(*r.exited.lock().unwrap(), 1, "partial lines are joined; handoffs are not exits");
 		assert_eq!(r.rpc.lock().unwrap().len(), 1);
 		let _ = fs::remove_dir_all(&dir);
 	}
