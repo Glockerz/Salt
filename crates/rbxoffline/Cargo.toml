@@ -1,0 +1,13 @@
+[package]
+name = "rbxoffline"
+description = "Local stand-in for Roblox's web APIs, so Salt can run Studio offline"
+version.workspace = true
+edition.workspace = true
+license = "GPL-3.0-only"
+repository.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+ureq.workspace = true
+log = { version = "0.4", features = ["std"] }

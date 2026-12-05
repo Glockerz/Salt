@@ -1028,6 +1028,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "rbxoffline"
+version = "2.0.15"
+dependencies = [
+ "log",
+ "serde",
+ "serde_json",
+ "ureq",
+]
+
+[[package]]
 name = "rbxweb"
 version = "2.0.15"
 dependencies = [

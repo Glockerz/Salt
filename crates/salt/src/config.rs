@@ -50,6 +50,13 @@ pub const THEMES: &[&str] = &["auto", "light", "dark"];
 /// Where Roblox's own log is read from.
 pub const LOG_SOURCES: &[&str] = &["file", "debugger"];
 
+/// How Salt's offline mode serves assets. Order must match the manager
+/// UI. "reflection": 302-redirect asset requests to real Roblox (needs
+/// the network, but no cached files); "assetgrab": fetch missing assets
+/// from Roblox with the user's cookie and cache them for later offline
+/// use; "regular": serve only already-cached assets, fully offline.
+pub const OFFLINE_MODES: &[&str] = &["reflection", "assetgrab", "regular"];
+
 /// When Blender changes reach Studio. Order must match the manager UI.
 /// "live": while you edit; "save": when the .blend file is saved;
 /// "manual": only when asked (Blender's Send button or an AI tool).
@@ -118,6 +125,35 @@ impl Link {
 			("save", "save" | "manual") => true,
 			("manual", "manual") => true,
 			_ => false,
+		}
+	}
+}
+
+/// Salt's offline mode: run Studio against a local server that stands
+/// in for Roblox's web APIs, so Studio opens and edits a place with no
+/// account and (in "regular" mode) no network. A frozen hook library is
+/// loaded into Studio to point its traffic at the local server; see
+/// `crates/studio-hook`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Offline {
+	/// Run Studio offline. When off, nothing in this section applies.
+	pub enabled: bool,
+	/// One of [`OFFLINE_MODES`].
+	pub mode: String,
+	/// TCP port the local server listens on (127.0.0.1). The hook
+	/// library points Studio at this port, so both must agree; Salt
+	/// passes it to the hook, so changing it here is enough.
+	pub port: u16,
+}
+
+impl Default for Offline {
+	fn default() -> Self {
+		Offline {
+			enabled: false,
+			mode: "regular".into(),
+			// A high port: a Flatpak sandbox cannot bind below 1024.
+			port: 52013,
 		}
 	}
 }
@@ -191,6 +227,7 @@ pub struct Config {
 	pub auto_update: bool,
 	pub link: Link,
 	pub studio_theme: StudioTheme,
+	pub offline: Offline,
 }
 
 impl Default for Studio {
@@ -236,6 +273,7 @@ impl Default for Config {
 			auto_update: true,
 			link: Link::default(),
 			studio_theme: StudioTheme::default(),
+			offline: Offline::default(),
 		}
 	}
 }
@@ -260,6 +298,12 @@ pub enum Error {
 	BlenderScale,
 	#[error("link.port must be 1024 or higher")]
 	LinkPort,
+	#[error("offline.mode must be one of {OFFLINE_MODES:?}")]
+	OfflineMode,
+	#[error("offline.port must be 1024 or higher")]
+	OfflinePort,
+	#[error("offline.port must differ from link.port")]
+	OfflinePortClash,
 	#[error("studio_theme.{0} must be a color like #1E1E1E")]
 	Color(String),
 	#[error("studio_theme.{0} must be a font name without commas, sized 1 to 96")]
@@ -321,6 +365,15 @@ impl Config {
 		}
 		if self.link.port < 1024 {
 			return Err(Error::LinkPort);
+		}
+		if !OFFLINE_MODES.contains(&self.offline.mode.as_str()) {
+			return Err(Error::OfflineMode);
+		}
+		if self.offline.port < 1024 {
+			return Err(Error::OfflinePort);
+		}
+		if self.offline.port == self.link.port {
+			return Err(Error::OfflinePortClash);
 		}
 		self.studio_theme.validate()
 	}
